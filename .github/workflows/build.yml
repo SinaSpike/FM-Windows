@@ -1,0 +1,32 @@
+name: build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64 nsis
+          rustup update stable
+          rustup target add x86_64-pc-windows-gnu
+      - run: cargo test --locked
+      - run: cargo build --release --locked --target x86_64-pc-windows-gnu
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
+      - name: Installer
+        run: |
+          cp target/x86_64-pc-windows-gnu/release/fm.exe installer/FM.exe
+          makensis installer/fm.nsi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FM
+          path: |
+            installer/FM-Setup.exe
+            installer/FM.exe
