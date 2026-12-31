@@ -3,7 +3,12 @@ mod archive;
 mod chrome;
 mod ops;
 mod dock;
-mod proxy;
+mod apps;
+mod audio;
+mod cleaner;
+#[cfg(windows)]
+mod com;
+mod tray;
 mod downloads;
 mod engine;
 mod shared;
@@ -1391,6 +1396,7 @@ fn main() -> eframe::Result {
             return Ok(());
         }
         Some("--tasks") => return tasks::run(),
+        Some("--clean") => return cleaner::run(),
         Some("--downloads") => return downloads::run(args[1..].to_vec()),
         Some("--watch-dock") => {
             if let Some(pid) = args.get(1).and_then(|p| p.parse().ok()) {

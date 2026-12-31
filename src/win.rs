@@ -154,7 +154,7 @@ mod imp {
         unsafe {
             let mut data: APPBARDATA = std::mem::zeroed();
             data.cbSize = std::mem::size_of::<APPBARDATA>() as u32;
-            data.hWnd = FindWindowW(w("Shell_TrayWnd").as_ptr(), std::ptr::null());
+            data.hWnd = explorer_window("Shell_TrayWnd") as HWND;
             if data.hWnd.is_null() {
                 return;
             }
@@ -180,6 +180,34 @@ mod imp {
         }
     }
 
+    unsafe fn of_explorer(window: HWND) -> bool {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(window, &mut pid) };
+        exe_of(pid).file_name().is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe"))
+    }
+
+    /// پنجره‌ی خود Explorer با این کلاس (نه پنجره‌ی همنامی که Dock ساخته)
+    pub fn explorer_window(class: &str) -> isize {
+        let class = w(class);
+        let mut window = std::ptr::null_mut();
+        unsafe {
+            loop {
+                window = FindWindowExW(std::ptr::null_mut(), window, class.as_ptr(), std::ptr::null());
+                if window.is_null() || of_explorer(window) {
+                    return window as isize;
+                }
+            }
+        }
+    }
+
+    /// تصویر یک HICON (از برنامه‌ی دیگر)
+    pub fn handle_image(icon: isize) -> Option<ColorImage> {
+        if icon == 0 {
+            return None;
+        }
+        unsafe { pixels(icon as HICON, 32) }
+    }
+
     pub fn taskbar(show: bool) {
         taskbar_space(show);
         unsafe {
@@ -192,7 +220,10 @@ mod imp {
                     if window.is_null() {
                         break;
                     }
-                    ShowWindow(window, cmd);
+                    // پنجره‌ی میزبان آیکون‌ها هم همین نام را دارد
+                    if of_explorer(window) {
+                        ShowWindow(window, cmd);
+                    }
                 }
             }
         }
@@ -202,7 +233,7 @@ mod imp {
     pub fn taskbar_insets() -> [f32; 4] {
         let mut out = [0.0; 4];
         unsafe {
-            let window = FindWindowW(w("Shell_TrayWnd").as_ptr(), std::ptr::null());
+            let window = explorer_window("Shell_TrayWnd") as HWND;
             let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
             if window.is_null() || IsWindowVisible(window) == 0 || GetWindowRect(window, &mut r) == 0 {
                 return out;
@@ -518,6 +549,16 @@ mod imp {
             let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase());
             if matches!(ext.as_deref(), Some("exe" | "dll" | "ico")) {
                 PrivateExtractIconsW(name.as_ptr(), 0, SIZE, SIZE, &mut icon, &mut id, 1, 0);
+            }
+            // برنامه‌های Store مسیر فایل ندارند
+            if icon.is_null() && path.to_string_lossy().starts_with("shell:") {
+                let mut id_list = std::ptr::null_mut();
+                if SHParseDisplayName(name.as_ptr(), std::ptr::null_mut(), &mut id_list, 0, std::ptr::null_mut()) >= 0 && !id_list.is_null() {
+                    let mut info: SHFILEINFOW = std::mem::zeroed();
+                    SHGetFileInfoW(id_list as *const u16, 0, &mut info, std::mem::size_of::<SHFILEINFOW>() as u32, SHGFI_PIDL | SHGFI_ICON | SHGFI_LARGEICON);
+                    icon = info.hIcon;
+                    ILFree(id_list);
+                }
             }
             if icon.is_null() {
                 let mut info: SHFILEINFOW = std::mem::zeroed();

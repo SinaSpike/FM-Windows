@@ -32,13 +32,15 @@ Only do that for a file downloaded from this repository's Releases page.
 **Dock**
 - Windows 11 style bar with pinned apps, window previews and a slight magnification
 - Search menu for apps, files and Windows settings
-- System proxy switch for local proxy apps such as v2rayN
+- Volume control, and the tray icons of running apps next to the clock
 
 **Island**: clock, media keys, download progress, battery, CPU and RAM at the top of the screen.
 
 **Downloader**: multiple connections, pause and resume, queue, speed limit, HTTP and SOCKS5 proxy.
 
 **Task manager**: processes, performance and startup apps.
+
+**Cleaner**: analyzes temporary files and caches, lists every file, and removes only what you tick.
 
 ![Dock](docs/screenshots/dock.png)
 ![Island](docs/screenshots/island.png)
@@ -47,8 +49,8 @@ Only do that for a file downloaded from this repository's Releases page.
 
 ## Good to know
 
-- By default the Dock **replaces the Windows taskbar**, so notification-area (tray) icons of other apps are not shown.
-  To keep them, turn off *Use the Dock instead of the Windows taskbar* in **Settings → Dock**.
+- By default the Dock **replaces the Windows taskbar**, so the Dock hosts the tray icons itself.
+  If an icon is missing or misbehaves, turn off *Use the Dock instead of the Windows taskbar* in **Settings → Dock**.
 - If the taskbar does not come back, run `FM.exe --show-taskbar`.
 - Not included yet: FTP/SFTP, the full Windows right-click menu, replacing Open/Save dialogs.
 
