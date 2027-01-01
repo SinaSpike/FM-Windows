@@ -36,9 +36,9 @@ Only do that for a file downloaded from this repository's Releases page.
 
 **Island**: clock, media keys, download progress, battery, CPU and RAM at the top of the screen.
 
-**Downloader**: multiple connections, pause and resume, queue, speed limit, HTTP and SOCKS5 proxy.
+**Downloader**: multiple connections with per-connection progress, pause and resume, queue, filters, speed graph, automatic retry, speed limit, HTTP and SOCKS5 proxy.
 
-**Task manager**: processes, performance and startup apps.
+**Task manager**: processes grouped with icons and a details pane, CPU, memory, disk, network and GPU graphs, session history, services, startup apps and network connections.
 
 **Cleaner**: analyzes temporary files and caches, lists every file, and removes only what you tick.
 

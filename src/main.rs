@@ -12,6 +12,7 @@ mod tray;
 mod downloads;
 mod engine;
 mod shared;
+mod procs;
 mod tasks;
 mod win;
 mod fs_ops;

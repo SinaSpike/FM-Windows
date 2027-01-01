@@ -59,8 +59,24 @@ pub mod reg {
     pub fn get(hive: Hive, key: &str, name: &str) -> Option<String> {
         let mut buffer = vec![0u16; 4096];
         let mut size = (buffer.len() * 2) as u32;
-        let code = unsafe { RegGetValueW(root(hive), wide(key).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, std::ptr::null_mut(), buffer.as_mut_ptr().cast(), &mut size) };
+        let code = unsafe { RegGetValueW(root(hive), wide(key).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buffer.as_mut_ptr().cast(), &mut size) };
         (code == 0).then(|| text(&buffer))
+    }
+
+    pub fn get_binary(hive: Hive, key: &str, name: &str) -> Option<Vec<u8>> {
+        let mut buffer = vec![0u8; 64];
+        let mut size = buffer.len() as u32;
+        let code = unsafe { RegGetValueW(root(hive), wide(key).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_BINARY, std::ptr::null_mut(), buffer.as_mut_ptr().cast(), &mut size) };
+        (code == 0).then(|| {
+            buffer.truncate(size as usize);
+            buffer
+        })
+    }
+
+    /// فقط در HKCU
+    pub fn set_binary(key: &str, name: &str, value: &[u8]) -> Result<(), String> {
+        let code = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, wide(key).as_ptr(), wide(name).as_ptr(), REG_BINARY, value.as_ptr().cast(), value.len() as u32) };
+        if code == 0 { Ok(()) } else { Err(format!("registry error {code}")) }
     }
 
     pub fn delete_value(key: &str, name: &str) {

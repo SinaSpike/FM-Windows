@@ -1,9 +1,8 @@
 //! چیزهایی که Dock و Task Manager و Downloader از مدیر فایل به ارث می‌برند: تم، فونت و اجرای بخش‌ها.
 use crate::{
-    text,
     theme::{Palette, Settings},
 };
-use eframe::egui::{self, Color32, Ui};
+use eframe::egui;
 use std::time::{Duration, Instant, SystemTime};
 
 /// تم مدیر فایل را دنبال می‌کند؛ هر تغییر آن‌جا حدود یک ثانیه بعد این‌جا دیده می‌شود.
@@ -49,11 +48,6 @@ impl Theme {
     /// متن مطابق زبان انتخاب‌شده
     pub fn t<'a>(&self, en: &'a str, fa: &'a str) -> &'a str {
         if self.set.persian { fa } else { en }
-    }
-
-    /// متنی که فارسی را درست می‌چیند
-    pub fn label(&self, ui: &mut Ui, s: &str, color: Color32) -> egui::Response {
-        ui.add(egui::Label::new(text::job(s, self.set.font, color)).truncate())
     }
 }
 
