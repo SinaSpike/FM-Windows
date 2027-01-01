@@ -1,5 +1,6 @@
 //! Dock: جایگزین Taskbar ویندوز، با ظاهر کاملاً قابل تنظیم.
 use crate::{
+    audio, tray,
     sys,
     icons::{self, Icon},
     shared::{self, Theme},
@@ -77,12 +78,22 @@ macro_rules! config {
 config!(
     flags: full_width = true, autohide = false, reserve = true, hide_taskbar = true, start_button = true,
         running = true, own_start = true, stats = false, clock = true, date = true, seconds = false, tray = true, tooltips = true, names = false,
-        custom_colors = false, border = false, separators = false, extras_always = false;
+        custom_colors = false, border = false, separators = false, extras_always = false, tray_icons = true;
     numbers: edge = 0.0, 0.0, 3.0; icon = 30.0, 24.0, 72.0; magnify = 1.12, 1.0, 2.0; spacing = 10.0, 0.0, 24.0;
         padding = 7.0, 2.0, 20.0; radius = 0.0, 0.0, 36.0; opacity = 0.96, 0.1, 1.0; margin = 0.0, 0.0, 40.0;
         align = 1.0, 0.0, 2.0; indicator = 1.0, 0.0, 2.0;
     | colors: background = [30, 30, 36], accent = [96, 165, 250], text = [236, 236, 241]
 );
+
+#[derive(Clone, Copy, PartialEq)]
+enum Popup {
+    Volume,
+    Overflow,
+}
+
+/// آیکون‌های کنار ساعت که مستقیم در نوار دیده می‌شوند؛ بقیه پشت فلش
+const INLINE: usize = 5;
+const ICON_SLOT: f32 = 26.0;
 
 #[derive(Clone)]
 enum Kind {
@@ -328,8 +339,13 @@ struct App {
     reordered: bool,
     /// ترتیب برنامه‌های باز (سنجاق‌نشده) تا جایشان عوض نشود
     order: Vec<String>,
-    proxy_on: bool,
-    proxy_failed: Option<Instant>,
+    /// (بلندی، بی‌صدا)
+    volume: Option<(f32, bool)>,
+    popup: Option<Popup>,
+    popup_rect: Rect,
+    /// کادرهایی که بخش کنار ساعت بیرون از نوار کشیده
+    floating: Vec<(Rect, f32)>,
+    tray_textures: HashMap<u64, TextureHandle>,
     /// آخرین لبه‌ی بالای Dock که برای FM نوشته شده
     top_written: i32,
     /// آخرین نسخه‌ی dock.txt که دیده‌ایم
@@ -395,8 +411,11 @@ pub fn run() -> eframe::Result {
             drag: None,
             reordered: false,
             order: vec![],
-            proxy_on: false,
-            proxy_failed: None,
+            volume: None,
+            popup: None,
+            popup_rect: Rect::NOTHING,
+            floating: vec![],
+            tray_textures: HashMap::new(),
             top_written: -1,
             stamp: stamp(),
         }))
@@ -451,8 +470,7 @@ impl App {
         self.windows = win::windows();
         // ترتیب ثابت؛ وگرنه با هر جابه‌جایی فوکوس فهرست به هم می‌ریزد
         self.windows.sort_by_key(|w| w.hwnd);
-        crate::proxy::remember();
-        self.proxy_on = crate::proxy::enabled();
+        self.volume = audio::get();
         self.battery = win::battery();
         let fg = win::foreground();
         if self.windows.iter().any(|w| w.hwnd == fg) {
@@ -639,6 +657,8 @@ impl App {
         }
         let small = if self.vertical() { 28.0 } else { 30.0 };
         let buttons = if self.c.tray { 5.0 * small + if self.battery.is_some() { 26.0 } else { 0.0 } } else { small };
+        let count = if self.c.tray_icons { tray::icons().len() } else { 0 };
+        let buttons = buttons + count.min(INLINE) as f32 * ICON_SLOT + if count > INLINE { ICON_SLOT } else { 0.0 };
         let buttons = buttons + if self.c.stats { 58.0 } else { 0.0 };
         let clock = if !self.c.clock { 0.0 } else if self.vertical() { 40.0 } else if self.c.date { 92.0 } else { 62.0 };
         buttons + clock + 4.0
@@ -686,32 +706,15 @@ impl App {
                 win::win_key(Some(b'D'));
             }
         }
-        if self.c.tray {
-            // System proxy؛ روشن = رنگی
-            let r = slot(30.0);
-            if self.proxy_on {
-                ui.painter().rect_filled(r.shrink(3.0), 8.0, accent.gamma_multiply(0.55));
-            }
-            let failed = self.proxy_failed.is_some_and(|t| t.elapsed() < Duration::from_secs(6));
-            let hint = if failed {
-                self.theme.t("Nothing is listening: open your VPN app first", "پراکسی در دسترس نیست؛ اول v2rayN را باز کنید")
-            } else if self.proxy_on {
-                self.theme.t("System proxy: on", "پراکسی سیستم: روشن")
-            } else {
-                self.theme.t("System proxy: off", "پراکسی سیستم: خاموش")
-            };
-            let response = ui.interact(r, ui.scope_id().with("proxy"), Sense::click()).on_hover_ui(|ui| {
-                ui.label(text::job(hint, 13.0, fg));
-            });
-            icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(18.0, 18.0)), Icon::Network, fg);
-            if failed {
-                ui.painter().circle_filled(r.right_top() + vec2(-6.0, 8.0), 4.0, Color32::from_rgb(239, 68, 68));
-            }
-            if response.clicked() {
-                self.proxy_failed = crate::proxy::toggle().is_err().then(Instant::now);
-                self.proxy_on = crate::proxy::enabled();
+        let mut extra = vec![];
+        if self.c.tray_icons {
+            let icons = tray::icons();
+            for icon in icons.iter().take(INLINE) {
+                extra.push((slot(ICON_SLOT), icon.clone()));
             }
         }
+        let overflow = (self.c.tray_icons && tray::icons().len() > INLINE).then(|| slot(ICON_SLOT));
+        let speaker = self.c.tray.then(|| slot(30.0));
         if button(ui, slot(30.0), Icon::Settings, "dock-settings") {
             self.open_settings();
         }
@@ -741,6 +744,161 @@ impl App {
             if ui.interact(r, ui.scope_id().with("clock"), Sense::click()).clicked() {
                 win::win_key(Some(b'N'));
             }
+        }
+        for (r, icon) in &extra {
+            self.tray_icon(ui, *r, icon);
+        }
+        if let Some(r) = overflow {
+            let response = ui.interact(r, ui.scope_id().with("overflow"), Sense::click());
+            if response.hovered() || self.popup == Some(Popup::Overflow) {
+                ui.painter().rect_filled(r.shrink(2.0), 6.0, accent.gamma_multiply(0.25));
+            }
+            let c = r.center();
+            ui.painter().line(vec![c + vec2(-5.0, 2.5), c + vec2(0.0, -2.5), c + vec2(5.0, 2.5)], Stroke::new(1.5, fg));
+            if response.clicked() {
+                self.popup = (self.popup != Some(Popup::Overflow)).then_some(Popup::Overflow);
+            }
+        }
+        if let Some(r) = speaker {
+            self.speaker(ui, r);
+        }
+        self.popups(ui, overflow, speaker);
+    }
+
+    fn tray_icon(&mut self, ui: &mut Ui, r: Rect, icon: &tray::TrayIcon) {
+        let (bg, accent, fg) = self.colors();
+        let response = ui.interact(r, ui.scope_id().with(("tray", icon.window, icon.uid)), Sense::click());
+        if response.hovered() {
+            ui.painter().rect_filled(r.shrink(2.0), 6.0, accent.gamma_multiply(0.25));
+        }
+        let Some(image) = &icon.image else { return };
+        let texture = self.tray_textures.entry(icon.serial).or_insert_with(|| ui.ctx().load_texture(format!("tray{}", icon.serial), (**image).clone(), egui::TextureOptions::LINEAR));
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        ui.painter().image(texture.id(), Rect::from_center_size(r.center(), vec2(18.0, 18.0)), uv, Color32::WHITE);
+        if response.hovered() && !icon.tip.is_empty() {
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("tray-tip")));
+            let galley = painter.layout_job(text::job(&icon.tip, 12.0, fg));
+            let full = ui.max_rect();
+            let mut tip = Align2::CENTER_BOTTOM.anchor_size(r.center_top() - vec2(0.0, 10.0), galley.size() + vec2(14.0, 8.0));
+            tip = tip.translate(vec2(-(tip.right() - full.right()).max(0.0), 0.0));
+            painter.rect_filled(tip, 6.0, bg);
+            painter.galley(tip.min + vec2(7.0, 4.0), galley, fg);
+            self.floating.push((tip, 6.0));
+        }
+        if response.double_clicked() {
+            tray::click(icon, false, true);
+        } else if response.clicked() {
+            tray::click(icon, false, false);
+        } else if response.secondary_clicked() {
+            tray::click(icon, true, false);
+        }
+    }
+
+    /// دکمه‌ی صدا: کلیک برای لغزنده، چرخ ماوس برای کم و زیاد
+    fn speaker(&mut self, ui: &mut Ui, r: Rect) {
+        let (_, accent, fg) = self.colors();
+        let response = ui.interact(r, ui.scope_id().with("volume"), Sense::click());
+        if response.hovered() || self.popup == Some(Popup::Volume) {
+            ui.painter().rect_filled(r.shrink(2.0), 8.0, accent.gamma_multiply(0.25));
+        }
+        if response.hovered() {
+            let turned: f32 = ui.input(|i| i.events.iter().filter_map(|e| match e { egui::Event::MouseWheel { delta, .. } => Some(delta.y.signum()), _ => None }).sum());
+            if turned != 0.0 && let Some((level, _)) = audio::get() {
+                audio::set(level + turned * 0.04);
+                audio::set_mute(false);
+                self.volume = audio::get();
+            }
+        }
+        let (level, mute) = self.volume.unwrap_or((0.0, true));
+        let c = r.center();
+        let stroke = Stroke::new(1.5, fg);
+        let p = ui.painter();
+        p.line(vec![c + vec2(-8.0, -3.0), c + vec2(-5.0, -3.0), c + vec2(-1.0, -7.0), c + vec2(-1.0, 7.0), c + vec2(-5.0, 3.0), c + vec2(-8.0, 3.0), c + vec2(-8.0, -3.0)], stroke);
+        if mute || level <= 0.0 {
+            p.line_segment([c + vec2(2.0, -3.0), c + vec2(8.0, 3.0)], stroke);
+            p.line_segment([c + vec2(8.0, -3.0), c + vec2(2.0, 3.0)], stroke);
+        } else {
+            for (wave, needed) in [(3.0, 0.0), (6.0, 0.35), (9.0, 0.7)] {
+                if level > needed {
+                    p.line(vec![c + vec2(wave - 1.0, -wave * 0.7), c + vec2(wave + 0.5, 0.0), c + vec2(wave - 1.0, wave * 0.7)], stroke);
+                }
+            }
+        }
+        if response.clicked() {
+            self.volume = audio::get();
+            self.popup = (self.popup != Some(Popup::Volume)).then_some(Popup::Volume);
+        }
+    }
+
+    fn popups(&mut self, ui: &mut Ui, overflow: Option<Rect>, speaker: Option<Rect>) {
+        let Some(popup) = self.popup else {
+            self.popup_rect = Rect::NOTHING;
+            return;
+        };
+        let anchor = match popup { Popup::Volume => speaker, Popup::Overflow => overflow };
+        let Some(anchor) = anchor else {
+            self.popup = None;
+            return;
+        };
+        let (bg, accent, fg) = self.colors();
+        let hidden: Vec<tray::TrayIcon> = tray::icons().into_iter().skip(INLINE).collect();
+        let size = match popup {
+            Popup::Volume => vec2(300.0, 60.0),
+            Popup::Overflow => vec2(4.0 * 36.0 + 12.0, hidden.len().div_ceil(4).max(1) as f32 * 36.0 + 12.0),
+        };
+        let full = ui.max_rect();
+        let mut card = match self.edge() {
+            1 => Align2::CENTER_TOP.anchor_size(anchor.center_bottom() + vec2(0.0, 16.0), size),
+            2 => Align2::LEFT_CENTER.anchor_size(anchor.right_center() + vec2(16.0, 0.0), size),
+            3 => Align2::RIGHT_CENTER.anchor_size(anchor.left_center() - vec2(16.0, 0.0), size),
+            _ => Align2::CENTER_BOTTOM.anchor_size(anchor.center_top() - vec2(0.0, 16.0), size),
+        };
+        card = card.translate(vec2((full.left() - card.left()).max(0.0) - (card.right() - full.right() + 8.0).max(0.0), 0.0));
+        ui.painter().rect_filled(card, 10.0, bg);
+        ui.painter().rect_stroke(card, 10.0, Stroke::new(1.0, fg.gamma_multiply(0.15)), StrokeKind::Inside);
+        self.popup_rect = card;
+        self.floating.push((card, 10.0));
+        match popup {
+            Popup::Volume => {
+                let (mut level, mute) = self.volume.unwrap_or((0.0, false));
+                let toggle = Rect::from_min_size(card.min + vec2(10.0, 15.0), vec2(48.0, 30.0));
+                let response = ui.interact(toggle, ui.scope_id().with("mute"), Sense::click());
+                ui.painter().rect_filled(toggle, 6.0, accent.gamma_multiply(if mute { 0.6 } else if response.hovered() { 0.3 } else { 0.12 }));
+                let word = ui.painter().layout_job(text::job(self.theme.t("Mute", "قطع"), 13.0, fg));
+                ui.painter().galley(toggle.center() - word.size() / 2.0, word, fg);
+                if response.clicked() {
+                    audio::set_mute(!mute);
+                    self.volume = audio::get();
+                }
+                let track = Rect::from_min_max(card.min + vec2(72.0, 15.0), card.max - vec2(52.0, 15.0));
+                let drag = ui.interact(track, ui.scope_id().with("level"), Sense::click_and_drag());
+                if (drag.clicked() || drag.dragged()) && let Some(p) = drag.interact_pointer_pos() {
+                    level = ((p.x - track.left()) / track.width()).clamp(0.0, 1.0);
+                    audio::set(level);
+                    audio::set_mute(false);
+                    self.volume = Some((level, false));
+                }
+                let line = Rect::from_center_size(track.center(), vec2(track.width(), 4.0));
+                ui.painter().rect_filled(line, 2.0, fg.gamma_multiply(0.25));
+                ui.painter().rect_filled(Rect::from_min_size(line.min, vec2(line.width() * level, 4.0)), 2.0, accent);
+                ui.painter().circle_filled(pos2(line.left() + line.width() * level, line.center().y), 8.0, accent);
+                ui.painter().text(pos2(card.right() - 26.0, card.center().y), Align2::CENTER_CENTER, format!("{}", (level * 100.0).round()), FontId::proportional(14.0), fg);
+            }
+            Popup::Overflow => {
+                for (n, icon) in hidden.iter().enumerate() {
+                    let r = Rect::from_min_size(card.min + vec2(6.0 + (n % 4) as f32 * 36.0, 6.0 + (n / 4) as f32 * 36.0), vec2(36.0, 36.0));
+                    self.tray_icon(ui, r, icon);
+                }
+            }
+        }
+        // کلیک بیرون از کادر آن را می‌بندد (کلیک روی برنامه‌ی دیگر به ما نمی‌رسد)
+        let pointer = match (win::cursor(), win::client_origin(TITLE)) {
+            (Some((x, y)), Some((ox, oy))) => Some(pos2((x - ox) / ui.ctx().pixels_per_point(), (y - oy) / ui.ctx().pixels_per_point())),
+            _ => ui.input(|i| i.pointer.interact_pos()),
+        };
+        let outside = pointer.is_some_and(|p| !card.expand(8.0).contains(p) && !anchor.expand(4.0).contains(p));
+        if outside && (win::mouse_down() || ui.input(|i| i.pointer.any_pressed())) {
+            self.popup = None;
         }
     }
 
@@ -1079,6 +1237,12 @@ impl eframe::App for App {
         let thickness = base + pad * 2.0 + names + 4.0;
         let lengths: Vec<f32> = self.items.iter().map(|i| if matches!(i.kind, Kind::Separator) { 9.0 } else { base }).collect();
         let icons_length: f32 = lengths.iter().sum::<f32>() + gap * lengths.len().saturating_sub(1) as f32;
+        if self.c.tray_icons && self.extras() {
+            tray::start(ctx.clone());
+        } else {
+            tray::stop();
+        }
+        self.floating.clear();
         let tray = self.tray_length();
         let content = pad * 2.0 + icons_length + if tray > 0.0 { tray + gap } else { 0.0 };
         let grow = base * (self.c.magnify - 1.0);
@@ -1140,7 +1304,7 @@ impl eframe::App for App {
         let strip = rect_of(bar_start, bar_length, if edge == 1 || edge == 2 { 0.0 } else { far + thickness + margin - 3.0 }, 3.0);
         let was_hidden = self.c.autohide && self.near_since.elapsed() > Duration::from_millis(600);
         let on_bar = pointer.is_some_and(|p| if was_hidden { strip.expand(1.0).contains(p) } else { resting.expand(grow.max(margin)).contains(p) });
-        if on_bar || self.menu.is_some() || self.preview.is_some() || self.settings {
+        if on_bar || self.menu.is_some() || self.preview.is_some() || self.popup.is_some() || self.settings {
             self.near_since = Instant::now();
         }
         let hidden = self.c.autohide && self.near_since.elapsed() > Duration::from_millis(600);
@@ -1348,6 +1512,7 @@ impl eframe::App for App {
             }
         }
         self.drop_thumbnails(&card_windows);
+        shapes.append(&mut self.floating);
 
         // FM با این عدد دکمه‌هایش را بالاتر از Dock نگه می‌دارد
         if edge == 0 {
@@ -1386,7 +1551,9 @@ impl eframe::App for App {
 
         // فقط هنگام حرکت ماوس روی Dock روان کشیده می‌شود؛ در بیکاری نخ نگهبان بیدارش می‌کند
         let moved = std::mem::replace(&mut self.last_pointer, pointer) != pointer;
-        let next = if (hovering && moved) || self.drag.is_some() {
+        let next = if self.popup.is_some() {
+            30
+        } else if (hovering && moved) || self.drag.is_some() {
             16
         } else if hovering || self.menu.is_some() || self.preview.is_some() || self.settings {
             60
@@ -1410,6 +1577,7 @@ impl eframe::App for App {
             let _ = std::fs::remove_file(f);
         }
         self.drop_thumbnails(&[]);
+        tray::stop();
         if self.appbar {
             win::reserve(TITLE, 0, 0, &mut self.appbar);
         }

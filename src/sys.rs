@@ -63,12 +63,6 @@ pub mod reg {
         (code == 0).then(|| text(&buffer))
     }
 
-    pub fn number(hive: Hive, key: &str, name: &str) -> Option<u32> {
-        let (mut value, mut size) = (0u32, 4u32);
-        let code = unsafe { RegGetValueW(root(hive), wide(key).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&mut value as *mut u32).cast(), &mut size) };
-        (code == 0).then_some(value)
-    }
-
     pub fn delete_value(key: &str, name: &str) {
         unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(key).as_ptr(), wide(name).as_ptr()) };
     }

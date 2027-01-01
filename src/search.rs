@@ -82,6 +82,7 @@ struct App {
     pinned: Vec<Entry>,
     files: Vec<Entry>,
     incoming: Receiver<Vec<Entry>>,
+    installed: Receiver<Vec<(String, String)>>,
     selected: usize,
     had_focus: bool,
     opened: Instant,
@@ -104,6 +105,12 @@ pub fn run() -> eframe::Result {
     eframe::run_native(TITLE, options, Box::new(|cc| {
         let (tx, incoming) = channel();
         let ctx = cc.egui_ctx.clone();
+        let (found, installed) = channel();
+        let repaint = cc.egui_ctx.clone();
+        std::thread::spawn(move || {
+            let _ = found.send(crate::apps::installed());
+            repaint.request_repaint();
+        });
         std::thread::spawn(move || {
             let _ = tx.send(index_files());
             ctx.request_repaint();
@@ -116,7 +123,7 @@ pub fn run() -> eframe::Result {
             .filter(|i| !i.starts_with("fm:") && *i != "|")
             .map(|i| entry(dock::stem(i), i.clone(), "App", Icon::App))
             .collect();
-        Ok(Box::new(App { theme: Theme::new(&cc.egui_ctx), query: String::new(), apps, pinned, files: vec![], incoming, selected: 0, had_focus: false, opened: Instant::now(), confirm: None, icons: HashMap::new() }))
+        Ok(Box::new(App { theme: Theme::new(&cc.egui_ctx), query: String::new(), apps, pinned, files: vec![], incoming, installed, selected: 0, had_focus: false, opened: Instant::now(), confirm: None, icons: HashMap::new() }))
     }))
 }
 
@@ -159,6 +166,12 @@ impl eframe::App for App {
         if let Ok(files) = self.incoming.try_recv() {
             self.files = files;
         }
+        // برنامه‌هایی که میانبر ندارند (مثل برنامه‌های Store)
+        if let Ok(list) = self.installed.try_recv() {
+            let known: std::collections::HashSet<String> = self.apps.iter().map(|a| a.lower.clone()).collect();
+            self.apps.extend(list.into_iter().filter(|a| !known.contains(&a.0.to_lowercase())).map(|(name, target)| entry(name, target, "App", Icon::App)));
+            self.apps.sort_by_key(|a| (a.detail != "App", a.lower.clone()));
+        }
         let pal = self.theme.pal.clone();
         let size = self.theme.set.font;
         // با رفتن تمرکز به جای دیگر بسته می‌شود
@@ -199,7 +212,7 @@ impl eframe::App for App {
             let height = ui.available_height() - bottom;
             egui::ScrollArea::vertical().max_height(height).min_scrolled_height(height).auto_shrink(false).show(ui, |ui| {
                 if self.query.trim().is_empty() {
-                    let grid: Vec<Entry> = self.pinned.iter().chain(self.apps.iter().filter(|a| a.detail == "App")).take(60).cloned().collect();
+                    let grid: Vec<Entry> = self.pinned.iter().chain(self.apps.iter().filter(|a| a.detail == "App")).take(200).cloned().collect();
                     let columns = 5;
                     let width = (ui.available_width() - 4.0 * ui.spacing().item_spacing.x) / columns as f32;
                     for row in grid.chunks(columns) {

@@ -462,6 +462,7 @@ impl App {
                     dock.reserve = !over;
                 }
                 ui.checkbox(&mut dock.autohide, t("Auto-hide", "پنهان شدن خودکار"));
+                ui.checkbox(&mut dock.tray_icons, t("Show other apps' tray icons in the Dock", "آیکون‌های کنار ساعتِ برنامه‌ها در Dock"));
                 ui.add(egui::Slider::new(&mut dock.margin, 0.0..=40.0).step_by(1.0).text(t("Distance from the edge", "فاصله از لبه")));
                 ui.add(egui::Slider::new(&mut dock.icon, 24.0..=72.0).step_by(1.0).text(t("Icon size", "اندازه‌ی آیکون")));
                 if dock != before {

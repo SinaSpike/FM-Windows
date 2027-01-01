@@ -511,6 +511,9 @@ impl App {
             if self.side_item(ui, pal, Icon::Download, pal.text, self.t("Downloader", "دانلودر"), false).clicked() {
                 actions.push(Action::Tool("--downloads"));
             }
+            if self.side_item(ui, pal, Icon::Wrench, pal.text, self.t("Cleaner", "پاک‌سازی"), false).clicked() {
+                actions.push(Action::Tool("--clean"));
+            }
         });
     }
 }
