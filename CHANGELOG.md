@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.0
+
+- Dock: choose the audio output device from the speaker popup.
+- Dock: all tray icons are now inside one ^ button, as on Windows.
+
 ## 0.10.0
 
 - Dock: volume control (click, or scroll over the speaker) and the tray icons of running apps.

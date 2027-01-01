@@ -91,8 +91,7 @@ enum Popup {
     Overflow,
 }
 
-/// آیکون‌های کنار ساعت که مستقیم در نوار دیده می‌شوند؛ بقیه پشت فلش
-const INLINE: usize = 5;
+/// پهنای دکمه‌ی فلشِ آیکون‌های کنار ساعت
 const ICON_SLOT: f32 = 26.0;
 
 #[derive(Clone)]
@@ -343,6 +342,8 @@ struct App {
     volume: Option<(f32, bool)>,
     popup: Option<Popup>,
     popup_rect: Rect,
+    popup_close: Option<Instant>,
+    outputs: Vec<audio::Device>,
     /// کادرهایی که بخش کنار ساعت بیرون از نوار کشیده
     floating: Vec<(Rect, f32)>,
     tray_textures: HashMap<u64, TextureHandle>,
@@ -414,6 +415,8 @@ pub fn run() -> eframe::Result {
             volume: None,
             popup: None,
             popup_rect: Rect::NOTHING,
+            popup_close: None,
+            outputs: vec![],
             floating: vec![],
             tray_textures: HashMap::new(),
             top_written: -1,
@@ -471,6 +474,9 @@ impl App {
         // ترتیب ثابت؛ وگرنه با هر جابه‌جایی فوکوس فهرست به هم می‌ریزد
         self.windows.sort_by_key(|w| w.hwnd);
         self.volume = audio::get();
+        if self.popup == Some(Popup::Volume) {
+            self.outputs = audio::devices();
+        }
         self.battery = win::battery();
         let fg = win::foreground();
         if self.windows.iter().any(|w| w.hwnd == fg) {
@@ -657,8 +663,7 @@ impl App {
         }
         let small = if self.vertical() { 28.0 } else { 30.0 };
         let buttons = if self.c.tray { 5.0 * small + if self.battery.is_some() { 26.0 } else { 0.0 } } else { small };
-        let count = if self.c.tray_icons { tray::icons().len() } else { 0 };
-        let buttons = buttons + count.min(INLINE) as f32 * ICON_SLOT + if count > INLINE { ICON_SLOT } else { 0.0 };
+        let buttons = buttons + if self.c.tray_icons { ICON_SLOT } else { 0.0 };
         let buttons = buttons + if self.c.stats { 58.0 } else { 0.0 };
         let clock = if !self.c.clock { 0.0 } else if self.vertical() { 40.0 } else if self.c.date { 92.0 } else { 62.0 };
         buttons + clock + 4.0
@@ -706,14 +711,7 @@ impl App {
                 win::win_key(Some(b'D'));
             }
         }
-        let mut extra = vec![];
-        if self.c.tray_icons {
-            let icons = tray::icons();
-            for icon in icons.iter().take(INLINE) {
-                extra.push((slot(ICON_SLOT), icon.clone()));
-            }
-        }
-        let overflow = (self.c.tray_icons && tray::icons().len() > INLINE).then(|| slot(ICON_SLOT));
+        let overflow = self.c.tray_icons.then(|| slot(ICON_SLOT));
         let speaker = self.c.tray.then(|| slot(30.0));
         if button(ui, slot(30.0), Icon::Settings, "dock-settings") {
             self.open_settings();
@@ -745,16 +743,17 @@ impl App {
                 win::win_key(Some(b'N'));
             }
         }
-        for (r, icon) in &extra {
-            self.tray_icon(ui, *r, icon);
-        }
         if let Some(r) = overflow {
             let response = ui.interact(r, ui.scope_id().with("overflow"), Sense::click());
             if response.hovered() || self.popup == Some(Popup::Overflow) {
                 ui.painter().rect_filled(r.shrink(2.0), 6.0, accent.gamma_multiply(0.25));
             }
             let c = r.center();
-            ui.painter().line(vec![c + vec2(-5.0, 2.5), c + vec2(0.0, -2.5), c + vec2(5.0, 2.5)], Stroke::new(1.5, fg));
+            // فلش رو به سمتی است که کادر باز می‌شود؛ وقتی باز است برعکس
+            let toward = match self.edge() { 1 => vec2(0.0, 1.0), 2 => vec2(1.0, 0.0), 3 => vec2(-1.0, 0.0), _ => vec2(0.0, -1.0) };
+            let toward = if self.popup == Some(Popup::Overflow) { -toward } else { toward };
+            let side = vec2(-toward.y, toward.x) * 5.0;
+            ui.painter().line(vec![c + side - toward * 2.5, c + toward * 2.5, c - side - toward * 2.5], Stroke::new(1.5, fg));
             if response.clicked() {
                 self.popup = (self.popup != Some(Popup::Overflow)).then_some(Popup::Overflow);
             }
@@ -787,10 +786,15 @@ impl App {
         }
         if response.double_clicked() {
             tray::click(icon, false, true);
+            self.popup = None;
         } else if response.clicked() {
             tray::click(icon, false, false);
+            // کمی صبر می‌کنیم تا دوبار کلیک هم ممکن باشد
+            self.popup_close = Some(Instant::now() + Duration::from_millis(450));
         } else if response.secondary_clicked() {
             tray::click(icon, true, false);
+            // کادر نباید روی منوی برنامه بماند
+            self.popup = None;
         }
     }
 
@@ -826,12 +830,22 @@ impl App {
         }
         if response.clicked() {
             self.volume = audio::get();
+            self.outputs = audio::devices();
             self.popup = (self.popup != Some(Popup::Volume)).then_some(Popup::Volume);
         }
     }
 
     fn popups(&mut self, ui: &mut Ui, overflow: Option<Rect>, speaker: Option<Rect>) {
+        if let Some(at) = self.popup_close {
+            if Instant::now() >= at {
+                self.popup_close = None;
+                self.popup = None;
+            } else {
+                ui.ctx().request_repaint_after(at - Instant::now());
+            }
+        }
         let Some(popup) = self.popup else {
+            self.popup_close = None;
             self.popup_rect = Rect::NOTHING;
             return;
         };
@@ -841,10 +855,13 @@ impl App {
             return;
         };
         let (bg, accent, fg) = self.colors();
-        let hidden: Vec<tray::TrayIcon> = tray::icons().into_iter().skip(INLINE).collect();
+        let icons = if popup == Popup::Overflow { tray::icons() } else { vec![] };
+        // پنجره‌ی Dock بالای نوار جای محدودی دارد
+        let outputs: Vec<audio::Device> = self.outputs.iter().take(7).cloned().collect();
         let size = match popup {
-            Popup::Volume => vec2(300.0, 60.0),
-            Popup::Overflow => vec2(4.0 * 36.0 + 12.0, hidden.len().div_ceil(4).max(1) as f32 * 36.0 + 12.0),
+            Popup::Volume => vec2(300.0, if outputs.is_empty() { 60.0 } else { 60.0 + 26.0 + outputs.len() as f32 * 30.0 + 6.0 }),
+            Popup::Overflow if icons.is_empty() => vec2(260.0, 56.0),
+            Popup::Overflow => vec2(5.0 * 40.0 + 12.0, icons.len().div_ceil(5).min(7) as f32 * 40.0 + 12.0),
         };
         let full = ui.max_rect();
         let mut card = match self.edge() {
@@ -860,7 +877,35 @@ impl App {
         self.floating.push((card, 10.0));
         match popup {
             Popup::Volume => {
+                if !outputs.is_empty() {
+                    let top = card.top() + 60.0;
+                    ui.painter().line_segment([pos2(card.left() + 10.0, top), pos2(card.right() - 10.0, top)], Stroke::new(1.0, fg.gamma_multiply(0.15)));
+                    let title = ui.painter().layout_job(text::job(self.theme.t("Output device", "خروجی صدا"), 11.0, fg.gamma_multiply(0.7)));
+                    ui.painter().galley(pos2(card.left() + 14.0, top + 6.0), title, fg);
+                }
+                for (n, device) in outputs.iter().enumerate() {
+                    let row = Rect::from_min_size(card.min + vec2(6.0, 86.0 + n as f32 * 30.0), vec2(card.width() - 12.0, 30.0));
+                    let response = ui.interact(row, ui.scope_id().with(("output", n)), Sense::click());
+                    if response.hovered() || device.current {
+                        ui.painter().rect_filled(row.shrink(1.0), 6.0, accent.gamma_multiply(if device.current { 0.3 } else { 0.14 }));
+                    }
+                    if device.current {
+                        ui.painter().circle_filled(pos2(row.left() + 13.0, row.center().y), 3.5, accent);
+                    }
+                    let mut job = text::job(&device.name, 12.5, fg);
+                    job.wrap.max_width = row.width() - 32.0;
+                    job.wrap.max_rows = 1;
+                    job.wrap.break_anywhere = true;
+                    let galley = ui.painter().layout_job(job);
+                    ui.painter().galley(pos2(row.left() + 24.0, row.center().y - galley.size().y / 2.0), galley, fg);
+                    if response.clicked() && !device.current {
+                        audio::set_default(&device.id);
+                        self.outputs = audio::devices();
+                        self.volume = audio::get();
+                    }
+                }
                 let (mut level, mute) = self.volume.unwrap_or((0.0, false));
+                let head = Rect::from_min_size(card.min, vec2(card.width(), 60.0));
                 let toggle = Rect::from_min_size(card.min + vec2(10.0, 15.0), vec2(48.0, 30.0));
                 let response = ui.interact(toggle, ui.scope_id().with("mute"), Sense::click());
                 ui.painter().rect_filled(toggle, 6.0, accent.gamma_multiply(if mute { 0.6 } else if response.hovered() { 0.3 } else { 0.12 }));
@@ -870,7 +915,7 @@ impl App {
                     audio::set_mute(!mute);
                     self.volume = audio::get();
                 }
-                let track = Rect::from_min_max(card.min + vec2(72.0, 15.0), card.max - vec2(52.0, 15.0));
+                let track = Rect::from_min_max(head.min + vec2(72.0, 15.0), head.max - vec2(52.0, 15.0));
                 let drag = ui.interact(track, ui.scope_id().with("level"), Sense::click_and_drag());
                 if (drag.clicked() || drag.dragged()) && let Some(p) = drag.interact_pointer_pos() {
                     level = ((p.x - track.left()) / track.width()).clamp(0.0, 1.0);
@@ -882,11 +927,18 @@ impl App {
                 ui.painter().rect_filled(line, 2.0, fg.gamma_multiply(0.25));
                 ui.painter().rect_filled(Rect::from_min_size(line.min, vec2(line.width() * level, 4.0)), 2.0, accent);
                 ui.painter().circle_filled(pos2(line.left() + line.width() * level, line.center().y), 8.0, accent);
-                ui.painter().text(pos2(card.right() - 26.0, card.center().y), Align2::CENTER_CENTER, format!("{}", (level * 100.0).round()), FontId::proportional(14.0), fg);
+                ui.painter().text(pos2(head.right() - 26.0, head.center().y), Align2::CENTER_CENTER, format!("{}", (level * 100.0).round()), FontId::proportional(14.0), fg);
             }
             Popup::Overflow => {
-                for (n, icon) in hidden.iter().enumerate() {
-                    let r = Rect::from_min_size(card.min + vec2(6.0 + (n % 4) as f32 * 36.0, 6.0 + (n / 4) as f32 * 36.0), vec2(36.0, 36.0));
+                if icons.is_empty() {
+                    let hint = self.theme.t("No icons yet. Reopen the app once.", "آیکونی نیست؛ برنامه را یک بار ببندید و باز کنید.");
+                    let mut job = text::job(hint, 12.0, fg);
+                    job.wrap.max_width = card.width() - 16.0;
+                    let galley = ui.painter().layout_job(job);
+                    ui.painter().galley(card.center() - galley.size() / 2.0, galley, fg);
+                }
+                for (n, icon) in icons.iter().take(35).enumerate() {
+                    let r = Rect::from_min_size(card.min + vec2(6.0 + (n % 5) as f32 * 40.0, 6.0 + (n / 5) as f32 * 40.0), vec2(40.0, 40.0));
                     self.tray_icon(ui, r, icon);
                 }
             }

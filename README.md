@@ -32,7 +32,7 @@ Only do that for a file downloaded from this repository's Releases page.
 **Dock**
 - Windows 11 style bar with pinned apps, window previews and a slight magnification
 - Search menu for apps, files and Windows settings
-- Volume control, and the tray icons of running apps next to the clock
+- Volume and output device control, and the tray icons of running apps behind a ^ button
 
 **Island**: clock, media keys, download progress, battery, CPU and RAM at the top of the screen.
 
